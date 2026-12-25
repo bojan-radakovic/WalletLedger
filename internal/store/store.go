@@ -71,7 +71,7 @@ func (s *Store) Execute(ctx context.Context, r ledger.Request) (ledger.Result, e
 }
 
 // execute takes its locks in the order that the spec describes under "Concurrency":
-// the request, the player, and last the system account, which all players share.
+// the request, the bets, the player, and last the system account, which all players share.
 func execute(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Result, error) {
 	inserted, err := q.InsertRequest(ctx, db.InsertRequestParams{
 		IdempotencyKey: r.IdempotencyKey,
@@ -93,6 +93,47 @@ func execute(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Resul
 		return ledger.Result{}, &ledger.ValidationError{Field: "currency", Problem: "is not the currency of the account"}
 	}
 
+	result, err := apply(ctx, q, r)
+	if err != nil {
+		return ledger.Result{}, err
+	}
+
+	err = q.CompleteRequest(ctx, db.CompleteRequestParams{
+		IdempotencyKey: r.IdempotencyKey,
+		TransactionID:  nullIfZero(result.TransactionID),
+		BalanceAfter:   &result.Balance,
+	})
+	if err != nil {
+		return ledger.Result{}, fmt.Errorf("store result: %w", err)
+	}
+	return result, nil
+}
+
+// apply checks the bets that the request is about, and moves the money.
+func apply(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Result, error) {
+	switch r.Operation {
+	case ledger.Bet:
+		if err := placeBet(ctx, q, r); err != nil {
+			return ledger.Result{}, err
+		}
+	case ledger.Win:
+		if err := lockRound(ctx, q, r); err != nil {
+			return ledger.Result{}, err
+		}
+	case ledger.Rollback:
+		moneyToReturn, err := rollBackBet(ctx, q, r)
+		if err != nil {
+			return ledger.Result{}, err
+		}
+		if !moneyToReturn {
+			return resultWithoutMoney(ctx, q, r)
+		}
+	}
+	return moveMoney(ctx, q, r)
+}
+
+// moveMoney writes the transaction with its entries and updates both balances.
+func moveMoney(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Result, error) {
 	posting, err := r.Posting()
 	if err != nil {
 		return ledger.Result{}, err
@@ -110,7 +151,11 @@ func execute(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Resul
 		return ledger.Result{}, err
 	}
 
-	transactionID, err := q.InsertTransaction(ctx, string(r.Operation))
+	transactionID, err := q.InsertTransaction(ctx, db.InsertTransactionParams{
+		Type:        string(r.Operation),
+		ExternalRef: nullIfZero(r.ExternalRef),
+		RoundID:     nullIfZero(r.RoundID),
+	})
 	if err != nil {
 		return ledger.Result{}, fmt.Errorf("insert transaction: %w", err)
 	}
@@ -127,15 +172,6 @@ func execute(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Resul
 	if err != nil {
 		return ledger.Result{}, fmt.Errorf("update system account: %w", err)
 	}
-
-	err = q.CompleteRequest(ctx, db.CompleteRequestParams{
-		IdempotencyKey: r.IdempotencyKey,
-		TransactionID:  &transactionID,
-		BalanceAfter:   &balance,
-	})
-	if err != nil {
-		return ledger.Result{}, fmt.Errorf("store result: %w", err)
-	}
 	return ledger.Result{TransactionID: transactionID, Balance: balance}, nil
 }
 
@@ -148,10 +184,14 @@ func repeat(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Result
 	if !bytes.Equal(earlier.RequestHash, r.Hash()) {
 		return ledger.Result{}, ledger.ErrIdempotencyConflict
 	}
-	if earlier.TransactionID == nil || earlier.BalanceAfter == nil {
+	if earlier.BalanceAfter == nil {
 		return ledger.Result{}, fmt.Errorf("request %q has no result", r.IdempotencyKey)
 	}
-	return ledger.Result{TransactionID: *earlier.TransactionID, Balance: *earlier.BalanceAfter}, nil
+	result := ledger.Result{Balance: *earlier.BalanceAfter}
+	if earlier.TransactionID != nil {
+		result.TransactionID = *earlier.TransactionID
+	}
+	return result, nil
 }
 
 // changeBalance returns the new balance of a player. The amount is negative for a debit.
@@ -183,4 +223,13 @@ func getAccount(ctx context.Context, q *db.Queries, id int64) (ledger.Account, e
 		return ledger.Account{}, fmt.Errorf("read account: %w", err)
 	}
 	return ledger.Account{ID: row.ID, PlayerID: row.OwnerID, Currency: row.Currency, Balance: row.Balance}, nil
+}
+
+// nullIfZero stores an empty value as NULL.
+func nullIfZero[T comparable](value T) *T {
+	var zero T
+	if value == zero {
+		return nil
+	}
+	return &value
 }

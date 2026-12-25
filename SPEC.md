@@ -162,8 +162,9 @@ player loses the money. So both write the same row in `bets`, whose primary key 
 
 ### Wins
 
-- A `WIN` needs at least one `placed` bet of the same account and `round_id`. It locks these rows
-  with `FOR SHARE`, so none of them can be rolled back at the same moment.
+- A `WIN` needs at least one `placed` bet of the same account and `round_id`. It locks all bets of
+  the round with `FOR SHARE` before it looks at their status, so none of them can be rolled back at
+  the same moment.
 - No bet in the round: reject with `BET_NOT_FOUND`. The provider sends the win again with the same key.
 - Every bet in the round is rolled back: reject with `BET_ALREADY_ROLLED_BACK`.
 - A round can have several wins. A lost bet has no win, so there are no wins of zero.
@@ -192,7 +193,7 @@ It exits with a non-zero code and a clear report when anything is off.
 - `requests`: `idempotency_key` (primary key), `operation`, `request_hash`, `transaction_id` (null
   when no money moved), `balance_after`, `created_at`.
 - `transactions`: `id`, `type`, `external_ref` (of the bet, for `BET` and `ROLLBACK`), `round_id`
-  (for `BET` and `WIN`), `created_at`. Unique (`type`, `external_ref`), so a bet can be taken and
+  (for `BET`, `WIN` and `ROLLBACK`), `created_at`. Unique (`type`, `external_ref`), so a bet can be taken and
   returned only once even if the code has a bug.
 - `entries`: `id`, `transaction_id`, `account_id`, `amount` (signed, `CHECK amount <> 0`),
   `currency`, `created_at`. Index on (`account_id`, `id`) and on `transaction_id`.

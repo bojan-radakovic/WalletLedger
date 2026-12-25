@@ -19,6 +19,16 @@ type Account struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type Bet struct {
+	ExternalRef string
+	AccountID   int64
+	RoundID     string
+	Amount      int64
+	Currency    string
+	Status      string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type Entry struct {
 	ID            int64
 	TransactionID int64

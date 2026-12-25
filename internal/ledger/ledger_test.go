@@ -12,6 +12,50 @@ func valid() Request {
 	return Request{Operation: Deposit, IdempotencyKey: "key-1", AccountID: 7, Amount: 10_000, Currency: "EUR"}
 }
 
+func validBet() Request {
+	r := valid()
+	r.Operation, r.ExternalRef, r.RoundID = Bet, "bet-1", "round-1"
+	return r
+}
+
+func TestValidateReferences(t *testing.T) {
+	tests := map[string]struct {
+		operation          Operation
+		externalRef, round string
+		field              string // empty when the request is valid
+	}{
+		"bet":                    {Bet, "b", "r", ""},
+		"bet without ref":        {Bet, "", "r", "external_ref"},
+		"bet without round":      {Bet, "b", "", "round_id"},
+		"rollback":               {Rollback, "b", "r", ""},
+		"rollback without ref":   {Rollback, "", "r", "external_ref"},
+		"rollback without round": {Rollback, "b", "", "round_id"},
+		"win":                    {Win, "", "r", ""},
+		"win without round":      {Win, "", "", "round_id"},
+		"win with ref":           {Win, "b", "r", "external_ref"},
+		"deposit with ref":       {Deposit, "b", "", "external_ref"},
+		"deposit with round":     {Deposit, "", "r", "round_id"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := valid()
+			r.Operation, r.ExternalRef, r.RoundID = tt.operation, tt.externalRef, tt.round
+
+			err := r.Validate()
+			if tt.field == "" {
+				if err != nil {
+					t.Errorf("a valid request was rejected: %v", err)
+				}
+				return
+			}
+			var invalid *ValidationError
+			if !errors.As(err, &invalid) || invalid.Field != tt.field {
+				t.Errorf("got %v, want an error about %s", err, tt.field)
+			}
+		})
+	}
+}
+
 func TestValidate(t *testing.T) {
 	if err := valid().Validate(); err != nil {
 		t.Fatalf("a valid request was rejected: %v", err)
@@ -46,8 +90,17 @@ func TestValidate(t *testing.T) {
 }
 
 func TestPostingSumsToZero(t *testing.T) {
-	tests := map[Operation]int64{Deposit: 1, Withdrawal: -1}
-	for operation, sign := range tests {
+	tests := map[Operation]struct {
+		sign         int64
+		counterparty SystemAccount
+	}{
+		Deposit:    {1, Clearing},
+		Withdrawal: {-1, Clearing},
+		Bet:        {-1, House},
+		Win:        {1, House},
+		Rollback:   {1, House},
+	}
+	for operation, want := range tests {
 		for _, amount := range []int64{1, 10_000, math.MaxInt64} {
 			r := valid()
 			r.Operation, r.Amount = operation, amount
@@ -56,7 +109,7 @@ func TestPostingSumsToZero(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p.Player != sign*amount || p.Player+p.Counter != 0 || p.Counterparty != Clearing {
+			if p.Player != want.sign*amount || p.Player+p.Counter != 0 || p.Counterparty != want.counterparty {
 				t.Errorf("%s of %d: got %+v", operation, amount, p)
 			}
 		}
@@ -87,6 +140,16 @@ func TestHash(t *testing.T) {
 		change(&r)
 		if string(r.Hash()) == string(valid().Hash()) {
 			t.Errorf("another %s gives the same hash", name)
+		}
+	}
+
+	ref, round, both := validBet(), validBet(), validBet()
+	ref.ExternalRef = "bet-2"
+	round.RoundID = "round-2"
+	both.ExternalRef, both.RoundID = "bet-1r", "ound-1" // the same letters, split elsewhere
+	for _, other := range []Request{ref, round, both} {
+		if string(other.Hash()) == string(validBet().Hash()) {
+			t.Errorf("%+v gives the same hash as another bet", other)
 		}
 	}
 }

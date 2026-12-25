@@ -69,7 +69,8 @@ func run(m *testing.M) (int, error) {
 		return 0, fmt.Errorf("second migration: applied %d, error %v", applied, err)
 	}
 
-	pool, err = pgxpool.New(ctx, url("wallet_app", "app"))
+	// The default size depends on the number of CPUs, and the races need several connections.
+	pool, err = pgxpool.New(ctx, url("wallet_app", "app")+"&pool_max_conns=20")
 	if err != nil {
 		return 0, err
 	}
