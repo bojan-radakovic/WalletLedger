@@ -59,7 +59,7 @@ the request again. [SPEC.md](SPEC.md) describes every rule in detail.
 flowchart LR
     W[walletd] -->|money and event,<br>one transaction| D[(PostgreSQL:<br>ledger and outbox)]
     D --> R[relay]
-    R -->|1. publish, 2. wait,<br>3. delete from the outbox| K[[Redpanda]]
+    R -->|publish, wait,<br>then delete from the outbox| K[[Redpanda]]
     K --> C[reports]
     C -->|event id and totals,<br>one transaction| T[(PostgreSQL:<br>reports)]
 ```
@@ -137,11 +137,15 @@ run `docker compose run --rm load /load -address walletd:50051 -duration 60s` an
 docker compose stop reports
 docker compose exec redpanda rpk group seek wallet-reports --to start
 docker compose start reports
-docker compose exec -T postgres psql -U postgres -d wallet <scripts/reports.sql
+docker compose exec redpanda rpk group describe wallet-reports
 ```
 
-The last command compares the reports with the ledger and shows the differences. There are none, although
-every event has arrived twice.
+Repeat the last command until `TOTAL-LAG` is 0: then every event has arrived a second time. Now compare the
+reports with the ledger. The query shows the differences, and there are none:
+
+```bash
+docker compose exec -T postgres psql -U postgres -d wallet <scripts/reports.sql
+```
 
 ### Change a balance behind the back of the service
 
@@ -193,8 +197,8 @@ cleaned tables. In longer runs with many requests the first column gets lower.
 `walletd` keeps the default size of its connection pool, one per CPU and at least four, which happens to
 limit the damage: the other requests wait in front of the database.
 
-Storing the event costs between 5 and 10 percent: the same test without it reached 630, 2,180 and 1,090 bets
-per second with 1, 8 and 32 requests at once.
+Storing the event costs little: before it was added, the same test reached 630, 2,180 and 1,090 bets per
+second with 1, 8 and 32 requests at once. That is 5 to 10 percent more, close to the variation between runs.
 
 The recording above shows more requests per second, but it cannot be compared: `load` runs inside Docker,
 and counts every answer, also refusals and requests that move no money.
@@ -221,8 +225,9 @@ and counts every answer, also refusals and requests that move no money.
 - **An outbox instead of publishing directly.** The price is one more write per transaction, and a service
   that has to run. Reading the changes from PostgreSQL's log, as Debezium does, would save the write, but it
   is one more system to operate.
-- **One active relay.** Others wait for its lock and take over. So the events of a player stay in order. It
-  is also the limit: one relay has to keep up with all transactions.
+- **One active relay.** Others wait for its lock and take over. So the events of a player stay in order,
+  except that a repeated one can come again after newer ones. It is also the limit: one relay has to keep up
+  with all transactions.
 - **The relay asks the database 10 times a second** instead of waiting for a notification. That is one
   cheap query, and an event is at most a moment late.
 - **An event that `reports` cannot read stops it.** To skip it would make the totals wrong without a sign.

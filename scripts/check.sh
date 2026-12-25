@@ -54,18 +54,25 @@ compose() (
   echo "== nothing is lost when every part is killed"
   scripts/crash.sh || { docker compose logs --tail 50 walletd relay reports; exit 1; }
 
+  echo "== a confirmed event must be on the disk"
+  docker compose exec -T redpanda rpk topic describe wallet.transactions -c | grep -E '^write.caching +false'
+
   echo "== every event delivered again must change nothing"
+  lag() { docker compose exec -T redpanda rpk group describe wallet-reports | awk '/^TOTAL-LAG/ { print $2 }'; }
   docker compose stop reports
   docker compose exec -T redpanda rpk group seek wallet-reports --to start
+  again=$(lag)
+  [ "$again" -gt 0 ] || { echo "nothing will be delivered again, so this proves nothing"; exit 1; }
   docker compose start reports
   for _ in {1..60}; do
-    lag=$(docker compose exec -T redpanda rpk group describe wallet-reports | awk '/^TOTAL-LAG/ { print $2 }')
-    [ "$lag" = 0 ] && break
+    left=$(lag)
+    [ "$left" = 0 ] && break
     sleep 1
   done
-  [ "$lag" = 0 ] || { echo "the reports did not catch up"; exit 1; }
+  [ "$left" = 0 ] || { echo "the reports did not catch up"; exit 1; }
   different=$(docker compose exec -T postgres psql -U postgres -d wallet -qtA <scripts/reports.sql)
   [ -z "$different" ] || { echo "$different"; exit 1; }
+  echo "$again events were delivered again"
 
   echo "== reconcile must notice a changed balance"
   docker compose exec -T postgres psql -U postgres -d wallet -qc \
