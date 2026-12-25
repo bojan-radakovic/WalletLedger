@@ -279,3 +279,7 @@ After a change of a query, a migration or the proto file, generate the code agai
 go tool -modfile=tools/go.mod sqlc generate
 go tool -modfile=tools/go.mod buf generate
 ```
+
+## License
+
+[MIT](LICENSE)
