@@ -19,29 +19,48 @@ style() {
   fi
   go vet ./...
   go mod tidy -diff
+  tool buf lint
+  tool buf format --diff --exit-code
 }
 
-# The generated code is committed, so it must match the queries and the migrations.
-generated() { tool sqlc diff; }
+# The generated code is committed, so it must match the queries, the migrations and the proto files.
+generated() {
+  tool sqlc diff
+  local fresh
+  fresh=$(mktemp -d)
+  tool buf generate --output "$fresh"
+  diff -r "$fresh/gen" gen || { echo "run go tool -modfile=tools/go.mod buf generate"; return 1; }
+}
 
 vulnerable() { tool govulncheck ./...; }
 
 test() { go build ./... && go test -race -count=1 ./...; }
 
-# Starts the Compose file on an empty database, with a project and a port of its own.
+# Starts the whole system on an empty database, with a project and ports of its own.
 compose() (
-  export POSTGRES_PASSWORD=check WALLET_OWNER_PASSWORD=owner WALLET_APP_PASSWORD=app POSTGRES_PORT=0
-  project="walletledger-check-$$"
-  in_project() { docker compose --env-file /dev/null --project-name "$project" "$@"; }
-  trap 'in_project down --volumes --rmi local >/dev/null 2>&1' EXIT
+  export POSTGRES_PASSWORD=check WALLET_OWNER_PASSWORD=owner WALLET_APP_PASSWORD=app POSTGRES_PORT=0 WALLETD_PORT=0
+  export COMPOSE_PROJECT_NAME="walletledger-check-$$" COMPOSE_ENV_FILES=/dev/null
+  trap 'docker compose --profile tools down --volumes --rmi local >/dev/null 2>&1' EXIT
 
-  in_project up --build --detach --quiet-pull
-  # Not "docker compose wait", which fails when the container has already ended.
-  [ "$(docker wait "$(in_project ps --all --quiet migrate)")" = 0 ] || { in_project logs; exit 1; }
-  # The application role can log in and sees the system accounts.
-  count=$(in_project exec -T -e PGPASSWORD=app postgres \
-    psql -h 127.0.0.1 -U wallet_app -d wallet -Atc "SELECT count(*) FROM accounts WHERE owner_type = 'system'")
-  [ "$count" = 4 ] || { echo "found $count system accounts, want 4"; exit 1; }
+  docker compose up --build --detach --wait --quiet-pull walletd || { docker compose logs; exit 1; }
+  scripts/demo.sh || { docker compose logs walletd; exit 1; }
+
+  echo "== reconcile must notice a changed balance"
+  docker compose exec -T postgres psql -U postgres -d wallet -qc \
+    "UPDATE accounts SET balance = balance + 1 WHERE owner_type = 'player'"
+  code=0
+  docker compose exec -T walletd /reconcile || code=$?
+  [ "$code" = 1 ] || { echo "reconcile exited with $code, want 1"; exit 1; }
+
+  echo "== reconcile must say when it cannot check"
+  code=0
+  docker compose exec -T -e DATABASE_URL=postgres://nobody@postgres:5432/wallet walletd /reconcile || code=$?
+  [ "$code" = 2 ] || { echo "reconcile exited with $code, want 2"; exit 1; }
+
+  echo "== walletd must stop cleanly"
+  docker compose stop walletd
+  code=$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps --all --quiet walletd)")
+  [ "$code" = 0 ] || { echo "walletd exited with $code"; exit 1; }
 )
 
 case " $checks " in

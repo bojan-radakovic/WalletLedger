@@ -90,3 +90,23 @@ WHERE external_ref = $1;
 SELECT id
 FROM transactions
 WHERE type = 'ROLLBACK' AND external_ref = @external_ref::text;
+
+-- name: GetTransaction :one
+SELECT id, type, external_ref, round_id, created_at
+FROM transactions
+WHERE id = $1;
+
+-- name: ListEntriesOfTransaction :many
+SELECT id, transaction_id, account_id, amount, currency, created_at
+FROM entries
+WHERE transaction_id = $1
+ORDER BY id;
+
+-- name: ListEntriesOfAccount :many
+-- The newest first. The entries of a player are written while the account is locked, so their ids
+-- are in the order of the commits and no page can miss one.
+SELECT id, transaction_id, account_id, amount, currency, created_at
+FROM entries
+WHERE account_id = $1 AND id < @before
+ORDER BY id DESC
+LIMIT @page_size;

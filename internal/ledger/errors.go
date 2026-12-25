@@ -8,6 +8,7 @@ import (
 // The reasons to reject a valid request. A rejected request writes nothing.
 var (
 	ErrAccountNotFound     = errors.New("account not found")
+	ErrTransactionNotFound = errors.New("transaction not found")
 	ErrInsufficientFunds   = errors.New("insufficient funds")
 	ErrIdempotencyConflict = errors.New("idempotency key was used for a different request")
 

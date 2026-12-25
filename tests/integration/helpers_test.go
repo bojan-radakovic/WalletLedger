@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bojan-radakovic/WalletLedger/internal/ledger"
+	"github.com/bojan-radakovic/WalletLedger/internal/reconcile"
 )
 
 var lastID atomic.Int64
@@ -123,30 +124,14 @@ func countRows(t *testing.T) rows {
 
 func checkBooks(t *testing.T) {
 	t.Helper()
-	var wrongAccounts, wrongTransactions, wrongBets, strayTransactions int
 	// The context of a test has already ended in its cleanup.
-	err := pool.QueryRow(context.WithoutCancel(t.Context()), `
-		WITH booked AS (
-			SELECT b.status,
-			       (SELECT count(*) FROM transactions WHERE type = 'BET' AND external_ref = b.external_ref) AS taken,
-			       (SELECT count(*) FROM transactions WHERE type = 'ROLLBACK' AND external_ref = b.external_ref) AS returned
-			FROM bets b
-		)
-		SELECT
-			(SELECT count(*) FROM accounts a
-			 WHERE balance <> (SELECT coalesce(sum(amount), 0) FROM entries WHERE account_id = a.id)),
-			(SELECT count(*) FROM transactions t
-			 WHERE (SELECT count(*) < 2 OR sum(amount) <> 0 FROM entries WHERE transaction_id = t.id)),
-			(SELECT count(*) FROM booked
-			 WHERE CASE status WHEN 'placed' THEN taken <> 1 OR returned <> 0 ELSE taken <> returned END),
-			(SELECT count(*) FROM transactions t
-			 WHERE type IN ('BET', 'ROLLBACK') AND NOT EXISTS (SELECT FROM bets WHERE external_ref = t.external_ref))`,
-	).Scan(&wrongAccounts, &wrongTransactions, &wrongBets, &strayTransactions)
+	results, err := reconcile.Run(context.WithoutCancel(t.Context()), pool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wrongAccounts+wrongTransactions+wrongBets+strayTransactions > 0 {
-		t.Errorf("the books are wrong: %d accounts, %d transactions, %d bets, %d transactions without a bet",
-			wrongAccounts, wrongTransactions, wrongBets, strayTransactions)
+	for _, result := range results {
+		if result.Problems > 0 {
+			t.Errorf("not true that %s: %v", result.Name, result.Examples)
+		}
 	}
 }

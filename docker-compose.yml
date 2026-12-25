@@ -19,6 +19,7 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+    restart: unless-stopped
 
   migrate:
     build: .
@@ -28,6 +29,32 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  walletd:
+    build: .
+    command: ["/walletd"]
+    environment:
+      DATABASE_URL: postgres://wallet_app:${WALLET_APP_PASSWORD}@postgres:5432/wallet?sslmode=disable
+      LISTEN_ADDRESS: 0.0.0.0:50051
+    ports:
+      - "127.0.0.1:${WALLETD_PORT:-50051}:50051"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/walletd", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    stop_grace_period: 15s # walletd gives running requests 10 seconds
+    restart: unless-stopped
+
+  # Only for scripts/demo.sh, which runs it once per request.
+  grpcurl:
+    image: fullstorydev/grpcurl:v1.9.3
+    profiles: [tools]
 
 volumes:
   postgres-data:

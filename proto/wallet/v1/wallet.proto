@@ -1,0 +1,180 @@
+syntax = "proto3";
+
+package wallet.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/bojan-radakovic/WalletLedger/gen/wallet/v1;walletv1";
+
+// Moves the money of players. All amounts and balances are in minor units, such as cents.
+//
+// Every request that moves money has an idempotency key. When the outcome of a request is not
+// known, for example after a timeout, send the same request with the same key again: the money
+// moves only once.
+service WalletService {
+  // Opens a wallet, or returns the one that the player already has in this currency.
+  rpc CreateAccount(CreateAccountRequest) returns (CreateAccountResponse);
+  rpc GetBalance(GetBalanceRequest) returns (GetBalanceResponse);
+
+  rpc Deposit(DepositRequest) returns (DepositResponse);
+  rpc Withdraw(WithdrawRequest) returns (WithdrawResponse);
+  rpc Bet(BetRequest) returns (BetResponse);
+  // Needs a bet in the same round that is not rolled back.
+  rpc Win(WinRequest) returns (WinResponse);
+  // Reverses one bet. Can come before the bet, which is then rejected when it arrives.
+  rpc Rollback(RollbackRequest) returns (RollbackResponse);
+
+  rpc GetTransaction(GetTransactionRequest) returns (GetTransactionResponse);
+  // Lists the history of an account, newest first.
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+}
+
+message Account {
+  int64 id = 1;
+  string player_id = 2;
+  // ISO 4217 code.
+  string currency = 3;
+  int64 balance = 4;
+}
+
+enum TransactionType {
+  TRANSACTION_TYPE_UNSPECIFIED = 0;
+  TRANSACTION_TYPE_DEPOSIT = 1;
+  TRANSACTION_TYPE_WITHDRAWAL = 2;
+  TRANSACTION_TYPE_BET = 3;
+  TRANSACTION_TYPE_WIN = 4;
+  TRANSACTION_TYPE_ROLLBACK = 5;
+}
+
+// One side of a transaction. The amounts of all its entries sum to zero.
+message Entry {
+  int64 id = 1;
+  int64 transaction_id = 2;
+  int64 account_id = 3;
+  // Negative when the money leaves the account.
+  int64 amount = 4;
+  string currency = 5;
+  google.protobuf.Timestamp create_time = 6;
+}
+
+message Transaction {
+  int64 id = 1;
+  TransactionType type = 2;
+  // The provider's id of the bet. Only for bets and rollbacks.
+  string external_ref = 3;
+  // Only for bets, wins and rollbacks.
+  string round_id = 4;
+  google.protobuf.Timestamp create_time = 5;
+  repeated Entry entries = 6;
+}
+
+message CreateAccountRequest {
+  string player_id = 1;
+  string currency = 2;
+}
+
+message CreateAccountResponse {
+  Account account = 1;
+}
+
+message GetBalanceRequest {
+  int64 account_id = 1;
+}
+
+message GetBalanceResponse {
+  int64 balance = 1;
+  string currency = 2;
+}
+
+message DepositRequest {
+  string idempotency_key = 1;
+  int64 account_id = 2;
+  int64 amount = 3;
+  string currency = 4;
+}
+
+message DepositResponse {
+  int64 transaction_id = 1;
+  int64 balance = 2;
+}
+
+message WithdrawRequest {
+  string idempotency_key = 1;
+  int64 account_id = 2;
+  int64 amount = 3;
+  string currency = 4;
+}
+
+message WithdrawResponse {
+  int64 transaction_id = 1;
+  int64 balance = 2;
+}
+
+message BetRequest {
+  string idempotency_key = 1;
+  int64 account_id = 2;
+  int64 amount = 3;
+  string currency = 4;
+  // The provider's id of the bet. A rollback names the bet by it.
+  string external_ref = 5;
+  string round_id = 6;
+}
+
+message BetResponse {
+  int64 transaction_id = 1;
+  int64 balance = 2;
+}
+
+message WinRequest {
+  string idempotency_key = 1;
+  int64 account_id = 2;
+  int64 amount = 3;
+  string currency = 4;
+  string round_id = 5;
+}
+
+message WinResponse {
+  int64 transaction_id = 1;
+  int64 balance = 2;
+}
+
+// Everything except the key must be the same as in the bet.
+message RollbackRequest {
+  string idempotency_key = 1;
+  int64 account_id = 2;
+  int64 amount = 3;
+  string currency = 4;
+  string external_ref = 5;
+  string round_id = 6;
+}
+
+message RollbackResponse {
+  // Not set when the bet has not arrived, so there was no money to return.
+  optional int64 transaction_id = 1;
+  int64 balance = 2;
+}
+
+message GetTransactionRequest {
+  oneof lookup {
+    int64 transaction_id = 1;
+    string idempotency_key = 2;
+  }
+}
+
+message GetTransactionResponse {
+  Transaction transaction = 1;
+}
+
+message ListEntriesRequest {
+  int64 account_id = 1;
+  // At most 200. The default is 50.
+  int32 page_size = 2;
+  // The next_page_token of the previous page, empty for the first one.
+  string page_token = 3;
+}
+
+message ListEntriesResponse {
+  repeated Entry entries = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
