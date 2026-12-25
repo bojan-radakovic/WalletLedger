@@ -31,6 +31,7 @@ cmd/
   walletd/          gRPC server
   migrate/          applies the migrations as the owner of the database
   reconcile/        command that checks every balance against the entries
+  load/             plays many players against walletd and checks every answer
 internal/
   ledger/           domain: money, accounts, transactions, posting rules
   store/            sqlc queries, transactions, locking
@@ -41,11 +42,13 @@ proto/wallet/v1/    wallet.proto
 migrations/         SQL files, embedded into cmd/migrate and the tests
 tests/
   integration/      testcontainers-go tests against real PostgreSQL
-  load/             concurrency and randomized tests
+  load/             concurrency and randomized tests, benchmark
+  testdb/           starts PostgreSQL for both
 tools/              go.mod with the pinned versions of the tools
 scripts/
   init-db.sh        creates the database roles
   demo.sh           a tour of the API against the running system
+  crash.sh          kills the database and the server under load, and checks the money
   check.sh          every check of the project, the same ones as in CI
 Dockerfile           one image with every command
 docker-compose.yml
@@ -277,7 +280,10 @@ tells Docker when the server is ready. On shutdown, running requests get 10 seco
 - Concurrency test: 100 goroutines each try to bet 10.00 on a balance of 500.00.
   Exactly 50 succeed, the final balance is 0.00 and never negative.
 - Randomized test: 10,000 random operations from many goroutines (fixed seed, printed on
-  failure); reconcile passes at the end.
+  failure); reconcile passes at the end, and every balance is what the answers said.
+- `cmd/load` sends bets, wins and rollbacks over gRPC, repeats every request without an answer, and
+  compares each answer with its own books. No money is lost or doubled when the database and the
+  server are killed under this load.
 - Benchmark: transactions per second against local PostgreSQL, written in the README, with and
   without the update of the shared `house` row.
 - README:

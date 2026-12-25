@@ -23,6 +23,7 @@ services:
 
   migrate:
     build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
     command: ["/migrate"]
     environment:
       DATABASE_URL: postgres://wallet_owner:${WALLET_OWNER_PASSWORD}@postgres:5432/wallet?sslmode=disable
@@ -32,6 +33,7 @@ services:
 
   walletd:
     build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
     command: ["/walletd"]
     environment:
       DATABASE_URL: postgres://wallet_app:${WALLET_APP_PASSWORD}@postgres:5432/wallet?sslmode=disable
@@ -50,6 +52,13 @@ services:
       retries: 30
     stop_grace_period: 15s # walletd gives running requests 10 seconds
     restart: unless-stopped
+
+  # Starts only when asked: docker compose run --rm load
+  load:
+    build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
+    command: ["/load", "-address", "walletd:50051"]
+    profiles: [tools]
 
   # Only for scripts/demo.sh, which runs it once per request.
   grpcurl:
