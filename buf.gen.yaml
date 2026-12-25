@@ -1,0 +1,9 @@
+version: v2
+# The generators come from go.mod, so they always match the libraries of the service.
+plugins:
+  - local: ["go", "tool", "protoc-gen-go"]
+    out: gen
+    opt: paths=source_relative
+  - local: ["go", "tool", "protoc-gen-go-grpc"]
+    out: gen
+    opt: paths=source_relative

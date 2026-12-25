@@ -16,7 +16,7 @@ readable, and ask before adding any dependency not listed here.
 - PostgreSQL 19
 - `pgx` v5 (`pgxpool`) for database access, `sqlc` for typed queries
 - `goose` for migrations, used as a library by `cmd/migrate` and the tests
-- `google.golang.org/grpc`, `google.golang.org/protobuf` and `google.golang.org/genproto` (for `ErrorInfo`)
+- `google.golang.org/grpc`, `google.golang.org/protobuf`, their Go generators, and `google.golang.org/genproto` (for `ErrorInfo`)
 - `sqlc`, `buf` and `govulncheck` are pinned as Go tools in a module of their own
   (`tools/go.mod`), so they do not mix with the dependencies of the service. Generated code is
   committed
@@ -34,7 +34,9 @@ cmd/
 internal/
   ledger/           domain: money, accounts, transactions, posting rules
   store/            sqlc queries, transactions, locking
-  api/              gRPC handlers and error mapping
+  api/              gRPC handlers, error mapping and the server
+  reconcile/        the checks of cmd/reconcile
+gen/                Go code generated from proto/
 proto/wallet/v1/    wallet.proto
 migrations/         SQL files, embedded into cmd/migrate and the tests
 tests/
@@ -43,6 +45,7 @@ tests/
 tools/              go.mod with the pinned versions of the tools
 scripts/
   init-db.sh        creates the database roles
+  demo.sh           a tour of the API against the running system
   check.sh          every check of the project, the same ones as in CI
 Dockerfile           one image with every command
 docker-compose.yml
@@ -184,7 +187,8 @@ player loses the money. So both write the same row in `bets`, whose primary key 
 All checks read one snapshot (`REPEATABLE READ`, read only), so it can run while `walletd` is
 working without false alarms.
 
-It exits with a non-zero code and a clear report when anything is off.
+It exits with 0 when everything is right, with 1 and a clear report when anything is off, and with 2
+when it could not check.
 
 ## Data model
 
@@ -215,7 +219,7 @@ Ids are `bigint` identity columns. There is one game provider, so `external_ref`
 
   Each returns the transaction id and the balance after it.
 - `GetTransaction(id or idempotency_key)`. A key whose request moved no money returns `NOT_FOUND`.
-- `ListEntries(account_id, page_token, page_size)`
+- `ListEntries(account_id, page_token, page_size)` — newest first, at most 200 on a page.
 
 Error mapping:
 
@@ -224,8 +228,13 @@ Error mapping:
   `ROLLBACK_MISMATCH`.
 - `INVALID_ARGUMENT`: validation errors, including a currency that is not the one of the account.
 - `NOT_FOUND`: unknown accounts and transactions.
+- `DEADLINE_EXCEEDED`: every request has 5 seconds, so none waits for a lock forever. The caller does
+  not know the outcome and sends the same request with the same key again.
+- `UNAVAILABLE`: the database cannot be reached or closed the connection. The same answer applies.
+- `INTERNAL`: anything else. The details are only in the log.
 
-Server reflection is on, so `grpcurl` works without the proto files.
+Server reflection is on, so `grpcurl` works without the proto files. The standard gRPC health service
+tells Docker when the server is ready. On shutdown, running requests get 10 seconds to finish.
 
 ## Phases and acceptance criteria
 

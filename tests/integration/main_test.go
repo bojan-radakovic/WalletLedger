@@ -19,7 +19,8 @@ import (
 
 // All tests share one database, so they do not run in parallel. Each one uses its own players.
 var (
-	pool    *pgxpool.Pool
+	pool    *pgxpool.Pool // connected as wallet_app
+	owner   *pgxpool.Pool // connected as wallet_owner, to damage data
 	wallets *store.Store
 )
 
@@ -76,6 +77,12 @@ func run(m *testing.M) (int, error) {
 	}
 	defer pool.Close()
 	wallets = store.New(pool)
+
+	owner, err = pgxpool.New(ctx, url("wallet_owner", "owner"))
+	if err != nil {
+		return 0, err
+	}
+	defer owner.Close()
 
 	return m.Run(), nil
 }

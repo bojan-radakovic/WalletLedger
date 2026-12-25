@@ -4,8 +4,8 @@ A money-safe wallet service in Go, shaped like the "seamless wallet" that casino
 platforms call for every bet. It shows the hard parts of handling money: exact amounts, double-entry
 bookkeeping, requests that arrive twice, and many debits at once.
 
-**Work in progress.** Deposits, withdrawals, bets, wins and rollbacks work, and are used from the tests.
-The gRPC API comes next. [SPEC.md](SPEC.md) describes every rule and phase.
+**Work in progress.** The gRPC API is complete. A load test, a benchmark and the design decisions come
+next. [SPEC.md](SPEC.md) describes every rule and phase.
 
 ## What it handles
 
@@ -16,6 +16,7 @@ The gRPC API comes next. [SPEC.md](SPEC.md) describes every rule and phase.
 | A rollback arrives before its bet | Remembers it, and rejects the bet when it comes |
 | A bet and its rollback arrive at the same moment | The second one waits for the first. The player never loses money |
 | Two rollbacks of one bet | Returns the money once |
+| The caller does not know whether a request worked | It sends the same request with the same key again |
 | A bug tries to change history | The database refuses: the service may only add transactions and entries |
 
 ## Known limits
@@ -26,16 +27,45 @@ The gRPC API comes next. [SPEC.md](SPEC.md) describes every rule and phase.
 - **All players share one `house` account per currency.** Every bet waits for its row, which limits the
   throughput.
 
-## Run the database
+## Run it
 
-You need Docker with Compose.
+You need Docker with Compose, and nothing else.
 
 ```bash
 cp .env.example .env    # then replace the passwords in .env
-docker compose up --build --detach
+docker compose up --build --detach --wait walletd
 ```
 
-This starts PostgreSQL on `127.0.0.1:5434` and applies the migrations.
+This starts PostgreSQL, applies the migrations and serves the API on `127.0.0.1:50051`. There is no login,
+so do not publish the port. Take a tour of the API, with every request and answer:
+
+```bash
+scripts/demo.sh
+```
+
+To send your own requests, install [grpcurl](https://github.com/fullstorydev/grpcurl). Amounts are in cents.
+
+```bash
+grpcurl -plaintext -d '{"player_id": "ana", "currency": "EUR"}' 127.0.0.1:50051 wallet.v1.WalletService/CreateAccount
+```
+
+Take the `id` from the answer. A second deposit with the same key changes nothing:
+
+```bash
+grpcurl -plaintext -d '{"idempotency_key": "d1", "account_id": 5, "amount": 10000, "currency": "EUR"}' 127.0.0.1:50051 wallet.v1.WalletService/Deposit
+```
+
+`grpcurl -plaintext 127.0.0.1:50051 describe wallet.v1.WalletService` lists the other methods, and
+[wallet.proto](proto/wallet/v1/wallet.proto) describes them.
+
+Check that all balances and entries fit together, also while the server is working:
+
+```bash
+docker compose exec walletd /reconcile
+```
+
+`docker compose logs walletd` shows every request. `docker compose down` stops everything, and
+`docker compose down --volumes` also deletes the data.
 
 ## Tests
 
@@ -46,9 +76,12 @@ scripts/check.sh
 ```
 
 This checks the style, the generated code and known vulnerabilities, runs all tests with the race
-detector, and starts the Compose file on an empty database. The integration tests start their own
-PostgreSQL. After a change of a query or a migration, generate the code again:
+detector, starts the whole system on an empty database and takes the tour above. It does not touch a
+running system or its data. The integration tests start their own PostgreSQL.
+
+After a change of a query, a migration or the proto file, generate the code again:
 
 ```bash
 go tool -modfile=tools/go.mod sqlc generate
+go tool -modfile=tools/go.mod buf generate
 ```

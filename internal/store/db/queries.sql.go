@@ -186,6 +186,25 @@ func (q *Queries) GetSystemAccountID(ctx context.Context, arg GetSystemAccountID
 	return id, err
 }
 
+const getTransaction = `-- name: GetTransaction :one
+SELECT id, type, external_ref, round_id, created_at
+FROM transactions
+WHERE id = $1
+`
+
+func (q *Queries) GetTransaction(ctx context.Context, id int64) (Transaction, error) {
+	row := q.db.QueryRow(ctx, getTransaction, id)
+	var i Transaction
+	err := row.Scan(
+		&i.ID,
+		&i.Type,
+		&i.ExternalRef,
+		&i.RoundID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertBet = `-- name: InsertBet :execrows
 INSERT INTO bets (external_ref, account_id, round_id, amount, currency, status)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -293,6 +312,83 @@ func (q *Queries) InsertTransaction(ctx context.Context, arg InsertTransactionPa
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const listEntriesOfAccount = `-- name: ListEntriesOfAccount :many
+SELECT id, transaction_id, account_id, amount, currency, created_at
+FROM entries
+WHERE account_id = $1 AND id < $2
+ORDER BY id DESC
+LIMIT $3
+`
+
+type ListEntriesOfAccountParams struct {
+	AccountID int64
+	Before    int64
+	PageSize  int32
+}
+
+// The newest first. The entries of a player are written while the account is locked, so their ids
+// are in the order of the commits and no page can miss one.
+func (q *Queries) ListEntriesOfAccount(ctx context.Context, arg ListEntriesOfAccountParams) ([]Entry, error) {
+	rows, err := q.db.Query(ctx, listEntriesOfAccount, arg.AccountID, arg.Before, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Entry
+	for rows.Next() {
+		var i Entry
+		if err := rows.Scan(
+			&i.ID,
+			&i.TransactionID,
+			&i.AccountID,
+			&i.Amount,
+			&i.Currency,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEntriesOfTransaction = `-- name: ListEntriesOfTransaction :many
+SELECT id, transaction_id, account_id, amount, currency, created_at
+FROM entries
+WHERE transaction_id = $1
+ORDER BY id
+`
+
+func (q *Queries) ListEntriesOfTransaction(ctx context.Context, transactionID int64) ([]Entry, error) {
+	rows, err := q.db.Query(ctx, listEntriesOfTransaction, transactionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Entry
+	for rows.Next() {
+		var i Entry
+		if err := rows.Scan(
+			&i.ID,
+			&i.TransactionID,
+			&i.AccountID,
+			&i.Amount,
+			&i.Currency,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockBet = `-- name: LockBet :one
