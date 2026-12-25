@@ -146,9 +146,16 @@ all players share:
 Desktop, on the same computer as the test, without gRPC. Run it with
 `go test -run '^$' -bench . -benchtime 2s -count 3 ./tests/load`.*
 
-Every bet waits for the same `house` row, so more requests at once do not help. From some point they hurt:
-the queue for one row costs more than the work. That is why `walletd` uses a small pool of database
-connections, one per CPU, and lets the other requests wait in front of it.
+Every bet waits for the same `house` row. As it is, 8 requests at once were the best of these levels, and
+more of them made it slower. Two things play a part: the queue for the row, and its old versions, which
+pile up faster than PostgreSQL removes them. The numbers are short bursts of about 2 seconds on freshly
+cleaned tables. In longer runs with many requests the first column gets lower.
+
+`walletd` keeps the default size of its connection pool, one per CPU and at least four, which happens to
+limit the damage: the other requests wait in front of the database.
+
+The recording above shows more requests per second, but it cannot be compared: `load` runs inside Docker,
+and counts every answer, also refusals and requests that move no money.
 
 ## Decisions and trade-offs
 
