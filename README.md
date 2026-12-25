@@ -49,10 +49,10 @@ To send your own requests, install [grpcurl](https://github.com/fullstorydev/grp
 grpcurl -plaintext -d '{"player_id": "ana", "currency": "EUR"}' 127.0.0.1:50051 wallet.v1.WalletService/CreateAccount
 ```
 
-Take the `id` from the answer. A second deposit with the same key changes nothing:
+Put the `id` from the answer in place of `<id>`. Send this twice: the second time changes nothing.
 
 ```bash
-grpcurl -plaintext -d '{"idempotency_key": "d1", "account_id": 5, "amount": 10000, "currency": "EUR"}' 127.0.0.1:50051 wallet.v1.WalletService/Deposit
+grpcurl -plaintext -d '{"idempotency_key": "d1", "account_id": <id>, "amount": 10000, "currency": "EUR"}' 127.0.0.1:50051 wallet.v1.WalletService/Deposit
 ```
 
 `grpcurl -plaintext 127.0.0.1:50051 describe wallet.v1.WalletService` lists the other methods, and

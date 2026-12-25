@@ -19,6 +19,7 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+    restart: unless-stopped
 
   migrate:
     build: .
