@@ -13,7 +13,7 @@ readable, and ask before adding any dependency not listed here.
 
 - Go, latest stable release (check go.dev/dl), standard library first
 - gRPC with Protocol Buffers; `buf` for code generation and linting
-- PostgreSQL 19, or 18 if `sqlc` cannot work with 19 (checked at the start of phase 1)
+- PostgreSQL 19
 - `pgx` v5 (`pgxpool`) for database access, `sqlc` for typed queries
 - `goose` for migrations, used as a library by `cmd/migrate` and the tests
 - `google.golang.org/grpc`, `google.golang.org/protobuf` and `google.golang.org/genproto` (for `ErrorInfo`)
@@ -44,6 +44,7 @@ tools/              go.mod with the pinned versions of the tools
 scripts/
   init-db.sh        creates the database roles
   check.sh          every check of the project, the same ones as in CI
+Dockerfile           one image with every command
 docker-compose.yml
 .github/workflows/ci.yml
 README.md

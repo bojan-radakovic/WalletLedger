@@ -1,0 +1,33 @@
+name: walletledger
+
+# Ports are published on 127.0.0.1 only: these services are for local use.
+services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+      WALLET_OWNER_PASSWORD: ${WALLET_OWNER_PASSWORD:?copy .env.example to .env}
+      WALLET_APP_PASSWORD: ${WALLET_APP_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      # Over TCP, because the server that runs init-db.sh listens only on its socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    build: .
+    command: ["/migrate"]
+    environment:
+      DATABASE_URL: postgres://wallet_owner:${WALLET_OWNER_PASSWORD}@postgres:5432/wallet?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
