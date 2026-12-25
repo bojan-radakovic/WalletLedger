@@ -13,7 +13,7 @@ readable, and ask before adding any dependency not listed here.
 
 - Go, latest stable release (check go.dev/dl), standard library first
 - gRPC with Protocol Buffers; `buf` for code generation and linting
-- PostgreSQL 19, or 18 if `sqlc` cannot work with 19 (checked at the start of phase 1)
+- PostgreSQL 19
 - `pgx` v5 (`pgxpool`) for database access, `sqlc` for typed queries
 - `goose` for migrations, used as a library by `cmd/migrate` and the tests
 - `google.golang.org/grpc`, `google.golang.org/protobuf` and `google.golang.org/genproto` (for `ErrorInfo`)
@@ -44,6 +44,7 @@ tools/              go.mod with the pinned versions of the tools
 scripts/
   init-db.sh        creates the database roles
   check.sh          every check of the project, the same ones as in CI
+Dockerfile           one image with every command
 docker-compose.yml
 .github/workflows/ci.yml
 README.md
@@ -57,6 +58,8 @@ SPEC.md             this file, updated when a decision changes
 - Amounts are `int64` in minor units (cents) with an ISO 4217 currency code. No floats
   anywhere, including in tests and JSON.
 - The amount in a request is always greater than zero. The type of the transaction gives the sign.
+- One request moves at most 1,000,000,000,000 minor units, so that no single request can bring the
+  shared system accounts near the limit of `int64`.
 - Supported currencies are EUR and USD. Any other is a validation error.
 - Every account has exactly one currency. A transaction never mixes currencies.
 
@@ -80,7 +83,8 @@ This needs two database roles, because the owner of a table can always change it
 - `wallet_owner` owns the schema and runs the migrations. It is not a superuser.
 - `wallet_app` is used by `walletd` and `reconcile`. It gets only the privileges it needs: no
   `UPDATE`, `DELETE` or `TRUNCATE` on `transactions` and `entries`, and `UPDATE` on `accounts`
-  only for `balance` and `version`. The tests connect as this role too, and one of them tries to
+  only for `balance` and `version`. It cannot open an account with money in it or one that may go
+  below zero. The tests connect as this role too, and one of them tries to
   change an entry.
 
 A bootstrap script creates both roles before the first migration, with passwords from the
