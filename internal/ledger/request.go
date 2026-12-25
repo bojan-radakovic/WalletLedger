@@ -13,6 +13,9 @@ type Operation string
 const (
 	Deposit    Operation = "DEPOSIT"
 	Withdrawal Operation = "WITHDRAWAL"
+	Bet        Operation = "BET"
+	Win        Operation = "WIN"
+	Rollback   Operation = "ROLLBACK"
 )
 
 // Request asks to move money to or from the account of a player.
@@ -22,12 +25,14 @@ type Request struct {
 	AccountID      int64
 	Amount         int64 // in minor units, always above zero
 	Currency       string
+	ExternalRef    string // the provider's id of the bet, for Bet and Rollback
+	RoundID        string // for Bet, Win and Rollback
 }
 
 // Result is what the caller gets, also when it repeats the request later.
 type Result struct {
-	TransactionID int64
-	Balance       int64 // of the player, right after the transaction
+	TransactionID int64 // zero when no money moved: the rollback of a bet that never arrived
+	Balance       int64 // of the player, right after the request
 }
 
 // Account is the wallet of one player in one currency.
@@ -52,19 +57,48 @@ func (r Request) Validate() error {
 	if r.Amount > maxAmount {
 		return &ValidationError{"amount", "is too large"}
 	}
-	return ValidateCurrency(r.Currency)
+	if err := ValidateCurrency(r.Currency); err != nil {
+		return err
+	}
+	if err := validateReference("external_ref", r.ExternalRef, r.namesBet()); err != nil {
+		return err
+	}
+	return validateReference("round_id", r.RoundID, r.namesBet() || r.Operation == Win)
+}
+
+// namesBet says whether the request is about one bet of the provider.
+func (r Request) namesBet() bool {
+	return r.Operation == Bet || r.Operation == Rollback
+}
+
+func validateReference(field, id string, needed bool) error {
+	if needed {
+		return ValidateID(field, id)
+	}
+	if id != "" {
+		return &ValidationError{field, "is not used by this operation"}
+	}
+	return nil
 }
 
 // Hash identifies the content of the request, to notice a key that is used for something else.
 // Hashes are stored, so the same request must always give the same one.
 func (r Request) Hash() []byte {
-	h := sha256.New()
-	for _, field := range []string{
+	fields := []string{
 		string(r.Operation),
 		strconv.FormatInt(r.AccountID, 10),
 		strconv.FormatInt(r.Amount, 10),
 		r.Currency,
-	} {
+	}
+	switch r.Operation {
+	case Bet, Rollback:
+		fields = append(fields, r.ExternalRef, r.RoundID)
+	case Win:
+		fields = append(fields, r.RoundID)
+	}
+
+	h := sha256.New()
+	for _, field := range fields {
 		// With its length, so the end of one field cannot be read as the start of the next.
 		fmt.Fprintf(h, "%d:%s", len(field), field)
 	}

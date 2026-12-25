@@ -53,10 +53,40 @@ SET balance = balance + @amount, version = version + 1
 WHERE id = @id;
 
 -- name: InsertTransaction :one
-INSERT INTO transactions (type)
-VALUES ($1)
+INSERT INTO transactions (type, external_ref, round_id)
+VALUES ($1, $2, $3)
 RETURNING id;
 
 -- name: InsertEntry :exec
 INSERT INTO entries (transaction_id, account_id, amount, currency)
 VALUES ($1, $2, $3, $4);
+
+-- name: InsertBet :execrows
+-- Waits when another transaction has just inserted the same bet. Inserts nothing if that one commits.
+INSERT INTO bets (external_ref, account_id, round_id, amount, currency, status)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT DO NOTHING;
+
+-- name: LockBet :one
+SELECT account_id, round_id, amount, currency, status
+FROM bets
+WHERE external_ref = $1
+FOR UPDATE;
+
+-- name: LockBetsOfRound :many
+-- Keeps the bets from being rolled back until the commit. Always in the same order, to avoid deadlocks.
+SELECT status
+FROM bets
+WHERE account_id = $1 AND round_id = $2
+ORDER BY external_ref
+FOR SHARE;
+
+-- name: MarkBetRolledBack :exec
+UPDATE bets
+SET status = 'rolled_back'
+WHERE external_ref = $1;
+
+-- name: GetRollbackID :one
+SELECT id
+FROM transactions
+WHERE type = 'ROLLBACK' AND external_ref = @external_ref::text;

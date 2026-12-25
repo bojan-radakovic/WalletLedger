@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,37 @@ func request(operation ledger.Operation, account ledger.Account, amount int64) l
 		AccountID:      account.ID,
 		Amount:         amount,
 		Currency:       account.Currency,
+	}
+}
+
+// newBet returns a bet in a round of its own.
+func newBet(account ledger.Account, amount int64) ledger.Request {
+	r := request(ledger.Bet, account, amount)
+	r.ExternalRef, r.RoundID = unique("bet"), unique("round")
+	return r
+}
+
+// rollbackOf returns a rollback with a key of its own.
+func rollbackOf(bet ledger.Request) ledger.Request {
+	r := bet
+	r.Operation, r.IdempotencyKey = ledger.Rollback, unique("key")
+	return r
+}
+
+func winIn(bet ledger.Request, amount int64) ledger.Request {
+	r := bet
+	r.Operation, r.IdempotencyKey, r.ExternalRef, r.Amount = ledger.Win, unique("key"), "", amount
+	return r
+}
+
+func checkRejected(t *testing.T, r ledger.Request, want error) {
+	t.Helper()
+	before := countRows(t)
+	if _, err := wallets.Execute(t.Context(), r); !errors.Is(err, want) {
+		t.Errorf("%s: got %v, want %v", r.Operation, err, want)
+	}
+	if after := countRows(t); after != before {
+		t.Errorf("a rejected %s wrote rows: %+v, before %+v", r.Operation, after, before)
 	}
 }
 
@@ -74,14 +106,15 @@ func atOnce[T any](n int, f func(i int) (T, error)) ([]T, []error) {
 	return results, errs
 }
 
-type rows struct{ Requests, Transactions, Entries int }
+type rows struct{ Requests, Transactions, Entries, Bets int }
 
 func countRows(t *testing.T) rows {
 	t.Helper()
 	var r rows
 	err := pool.QueryRow(t.Context(), `
-		SELECT (SELECT count(*) FROM requests), (SELECT count(*) FROM transactions), (SELECT count(*) FROM entries)`,
-	).Scan(&r.Requests, &r.Transactions, &r.Entries)
+		SELECT (SELECT count(*) FROM requests), (SELECT count(*) FROM transactions), (SELECT count(*) FROM entries),
+		       (SELECT count(*) FROM bets)`,
+	).Scan(&r.Requests, &r.Transactions, &r.Entries, &r.Bets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,19 +123,30 @@ func countRows(t *testing.T) rows {
 
 func checkBooks(t *testing.T) {
 	t.Helper()
-	var wrongAccounts, wrongTransactions int
+	var wrongAccounts, wrongTransactions, wrongBets, strayTransactions int
 	// The context of a test has already ended in its cleanup.
 	err := pool.QueryRow(context.WithoutCancel(t.Context()), `
+		WITH booked AS (
+			SELECT b.status,
+			       (SELECT count(*) FROM transactions WHERE type = 'BET' AND external_ref = b.external_ref) AS taken,
+			       (SELECT count(*) FROM transactions WHERE type = 'ROLLBACK' AND external_ref = b.external_ref) AS returned
+			FROM bets b
+		)
 		SELECT
 			(SELECT count(*) FROM accounts a
 			 WHERE balance <> (SELECT coalesce(sum(amount), 0) FROM entries WHERE account_id = a.id)),
 			(SELECT count(*) FROM transactions t
-			 WHERE (SELECT count(*) < 2 OR sum(amount) <> 0 FROM entries WHERE transaction_id = t.id))`,
-	).Scan(&wrongAccounts, &wrongTransactions)
+			 WHERE (SELECT count(*) < 2 OR sum(amount) <> 0 FROM entries WHERE transaction_id = t.id)),
+			(SELECT count(*) FROM booked
+			 WHERE CASE status WHEN 'placed' THEN taken <> 1 OR returned <> 0 ELSE taken <> returned END),
+			(SELECT count(*) FROM transactions t
+			 WHERE type IN ('BET', 'ROLLBACK') AND NOT EXISTS (SELECT FROM bets WHERE external_ref = t.external_ref))`,
+	).Scan(&wrongAccounts, &wrongTransactions, &wrongBets, &strayTransactions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wrongAccounts > 0 || wrongTransactions > 0 {
-		t.Errorf("the books are wrong: %d accounts, %d transactions", wrongAccounts, wrongTransactions)
+	if wrongAccounts+wrongTransactions+wrongBets+strayTransactions > 0 {
+		t.Errorf("the books are wrong: %d accounts, %d transactions, %d bets, %d transactions without a bet",
+			wrongAccounts, wrongTransactions, wrongBets, strayTransactions)
 	}
 }

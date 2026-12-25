@@ -155,6 +155,19 @@ func (q *Queries) GetRequest(ctx context.Context, idempotencyKey string) (GetReq
 	return i, err
 }
 
+const getRollbackID = `-- name: GetRollbackID :one
+SELECT id
+FROM transactions
+WHERE type = 'ROLLBACK' AND external_ref = $1::text
+`
+
+func (q *Queries) GetRollbackID(ctx context.Context, externalRef string) (int64, error) {
+	row := q.db.QueryRow(ctx, getRollbackID, externalRef)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getSystemAccountID = `-- name: GetSystemAccountID :one
 SELECT id
 FROM accounts
@@ -171,6 +184,37 @@ func (q *Queries) GetSystemAccountID(ctx context.Context, arg GetSystemAccountID
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertBet = `-- name: InsertBet :execrows
+INSERT INTO bets (external_ref, account_id, round_id, amount, currency, status)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT DO NOTHING
+`
+
+type InsertBetParams struct {
+	ExternalRef string
+	AccountID   int64
+	RoundID     string
+	Amount      int64
+	Currency    string
+	Status      string
+}
+
+// Waits when another transaction has just inserted the same bet. Inserts nothing if that one commits.
+func (q *Queries) InsertBet(ctx context.Context, arg InsertBetParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertBet,
+		arg.ExternalRef,
+		arg.AccountID,
+		arg.RoundID,
+		arg.Amount,
+		arg.Currency,
+		arg.Status,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertEntry = `-- name: InsertEntry :exec
@@ -233,14 +277,93 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) (i
 }
 
 const insertTransaction = `-- name: InsertTransaction :one
-INSERT INTO transactions (type)
-VALUES ($1)
+INSERT INTO transactions (type, external_ref, round_id)
+VALUES ($1, $2, $3)
 RETURNING id
 `
 
-func (q *Queries) InsertTransaction(ctx context.Context, type_ string) (int64, error) {
-	row := q.db.QueryRow(ctx, insertTransaction, type_)
+type InsertTransactionParams struct {
+	Type        string
+	ExternalRef *string
+	RoundID     *string
+}
+
+func (q *Queries) InsertTransaction(ctx context.Context, arg InsertTransactionParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertTransaction, arg.Type, arg.ExternalRef, arg.RoundID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockBet = `-- name: LockBet :one
+SELECT account_id, round_id, amount, currency, status
+FROM bets
+WHERE external_ref = $1
+FOR UPDATE
+`
+
+type LockBetRow struct {
+	AccountID int64
+	RoundID   string
+	Amount    int64
+	Currency  string
+	Status    string
+}
+
+func (q *Queries) LockBet(ctx context.Context, externalRef string) (LockBetRow, error) {
+	row := q.db.QueryRow(ctx, lockBet, externalRef)
+	var i LockBetRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.RoundID,
+		&i.Amount,
+		&i.Currency,
+		&i.Status,
+	)
+	return i, err
+}
+
+const lockBetsOfRound = `-- name: LockBetsOfRound :many
+SELECT status
+FROM bets
+WHERE account_id = $1 AND round_id = $2
+ORDER BY external_ref
+FOR SHARE
+`
+
+type LockBetsOfRoundParams struct {
+	AccountID int64
+	RoundID   string
+}
+
+// Keeps the bets from being rolled back until the commit. Always in the same order, to avoid deadlocks.
+func (q *Queries) LockBetsOfRound(ctx context.Context, arg LockBetsOfRoundParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, lockBetsOfRound, arg.AccountID, arg.RoundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var status string
+		if err := rows.Scan(&status); err != nil {
+			return nil, err
+		}
+		items = append(items, status)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markBetRolledBack = `-- name: MarkBetRolledBack :exec
+UPDATE bets
+SET status = 'rolled_back'
+WHERE external_ref = $1
+`
+
+func (q *Queries) MarkBetRolledBack(ctx context.Context, externalRef string) error {
+	_, err := q.db.Exec(ctx, markBetRolledBack, externalRef)
+	return err
 }

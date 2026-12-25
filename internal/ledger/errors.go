@@ -10,6 +10,11 @@ var (
 	ErrAccountNotFound     = errors.New("account not found")
 	ErrInsufficientFunds   = errors.New("insufficient funds")
 	ErrIdempotencyConflict = errors.New("idempotency key was used for a different request")
+
+	ErrDuplicateBet         = errors.New("bet was already placed with another idempotency key")
+	ErrBetNotFound          = errors.New("no bet in this round")
+	ErrBetAlreadyRolledBack = errors.New("bet was already rolled back")
+	ErrRollbackMismatch     = errors.New("rollback does not match its bet")
 )
 
 // ValidationError says which field of a request is wrong.
