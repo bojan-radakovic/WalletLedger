@@ -1,0 +1,12 @@
+# Go
+/bin/
+*.test
+*.out
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Secrets
+.env
