@@ -50,7 +50,10 @@ FROM unnest(ARRAY['house', 'clearing']) AS owner_id,
      unnest(ARRAY['EUR', 'USD']) AS currency;
 
 -- Nothing here allows wallet_app to change or delete a transaction or an entry.
-GRANT SELECT, INSERT ON accounts, transactions, entries, requests TO wallet_app;
+GRANT SELECT, INSERT ON transactions, entries, requests TO wallet_app;
+GRANT SELECT ON accounts TO wallet_app;
+-- A new account always starts empty and cannot go below zero.
+GRANT INSERT (owner_type, owner_id, currency) ON accounts TO wallet_app;
 GRANT UPDATE (balance, version) ON accounts TO wallet_app;
 GRANT UPDATE (transaction_id, balance_after) ON requests TO wallet_app;
 

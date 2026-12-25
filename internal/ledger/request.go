@@ -49,6 +49,9 @@ func (r Request) Validate() error {
 	if r.Amount <= 0 {
 		return &ValidationError{"amount", "must be greater than zero"}
 	}
+	if r.Amount > maxAmount {
+		return &ValidationError{"amount", "is too large"}
+	}
 	return ValidateCurrency(r.Currency)
 }
 

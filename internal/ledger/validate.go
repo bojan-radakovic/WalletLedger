@@ -6,7 +6,12 @@ import (
 	"unicode/utf8"
 )
 
-const maxIDLength = 255
+const (
+	maxIDLength = 255
+	// 10 billion in a currency with cents. The system accounts add up the money of all players, so
+	// one absurd request could otherwise bring them to the limit of a bigint and stop everyone.
+	maxAmount = 1_000_000_000_000
+)
 
 // Every supported currency has its own system accounts, created by a migration.
 var currencies = []string{"EUR", "USD"}

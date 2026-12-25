@@ -28,6 +28,7 @@ func TestValidate(t *testing.T) {
 		"no account":         {func(r *Request) { r.AccountID = 0 }, "account_id"},
 		"zero amount":        {func(r *Request) { r.Amount = 0 }, "amount"},
 		"negative amount":    {func(r *Request) { r.Amount = -1 }, "amount"},
+		"huge amount":        {func(r *Request) { r.Amount = maxAmount + 1 }, "amount"},
 		"unknown currency":   {func(r *Request) { r.Currency = "RSD" }, "currency"},
 		"lower case":         {func(r *Request) { r.Currency = "eur" }, "currency"},
 	}

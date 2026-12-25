@@ -21,6 +21,8 @@ func TestApplicationCannotChangeHistory(t *testing.T) {
 		`DELETE FROM transactions`,
 		`TRUNCATE transactions CASCADE`,
 		`UPDATE accounts SET allow_negative = true`,
+		`INSERT INTO accounts (owner_type, owner_id, currency, balance) VALUES ('player', 'x', 'EUR', 100)`,
+		`INSERT INTO accounts (owner_type, owner_id, currency, allow_negative) VALUES ('player', 'x', 'EUR', true)`,
 		`DELETE FROM requests`,
 		`UPDATE requests SET request_hash = ''`,
 		`ALTER TABLE entries DISABLE TRIGGER ALL`,
