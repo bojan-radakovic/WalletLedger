@@ -32,18 +32,26 @@ generated() {
   diff -r "$fresh/gen" gen || { echo "run go tool -modfile=tools/go.mod buf generate"; return 1; }
 }
 
-vulnerable() { tool govulncheck ./...; }
+vulnerable() { tool govulncheck -test ./...; }
 
-test() { go build ./... && go test -race -count=1 ./...; }
+# The benchmark runs only a few times here, to see that it works. Its numbers mean nothing.
+test() {
+  go build ./...
+  go test -race -count=1 ./...
+  go test -run '^$' -bench . -benchtime 20x ./tests/load
+}
 
 # Starts the whole system on an empty database, with a project and ports of its own.
 compose() (
   export POSTGRES_PASSWORD=check WALLET_OWNER_PASSWORD=owner WALLET_APP_PASSWORD=app POSTGRES_PORT=0 WALLETD_PORT=0
   export COMPOSE_PROJECT_NAME="walletledger-check-$$" COMPOSE_ENV_FILES=/dev/null
-  trap 'docker compose --profile tools down --volumes --rmi local >/dev/null 2>&1' EXIT
+  trap 'docker compose --profile tools down --volumes >/dev/null 2>&1; docker image rm "$COMPOSE_PROJECT_NAME-app" >/dev/null 2>&1' EXIT
 
   docker compose up --build --detach --wait --quiet-pull walletd || { docker compose logs; exit 1; }
   scripts/demo.sh || { docker compose logs walletd; exit 1; }
+
+  echo "== no money is lost when the database and then the server are killed"
+  scripts/crash.sh || { docker compose logs --tail 50 walletd; exit 1; }
 
   echo "== reconcile must notice a changed balance"
   docker compose exec -T postgres psql -U postgres -d wallet -qc \
