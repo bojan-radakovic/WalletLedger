@@ -8,6 +8,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
       WALLET_OWNER_PASSWORD: ${WALLET_OWNER_PASSWORD:?copy .env.example to .env}
       WALLET_APP_PASSWORD: ${WALLET_APP_PASSWORD:?copy .env.example to .env}
+      WALLET_RELAY_PASSWORD: ${WALLET_RELAY_PASSWORD:?copy it from .env.example to .env}
+      WALLET_REPORTS_PASSWORD: ${WALLET_REPORTS_PASSWORD:?copy it from .env.example to .env}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
     volumes:
@@ -53,6 +55,52 @@ services:
     stop_grace_period: 15s # walletd gives running requests 10 seconds
     restart: unless-stopped
 
+  # Not in its developer mode, which confirms events before they are on the disk.
+  redpanda:
+    image: redpandadata/redpanda:v26.2.2
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --kafka-addr=0.0.0.0:9092
+      - --advertise-kafka-addr=redpanda:9092
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --exit-when-healthy | grep -q 'Healthy:.*true'"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # walletd does not need these two, or Redpanda. Without them its events wait in the database.
+  relay:
+    build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
+    command: ["/relay"]
+    environment:
+      DATABASE_URL: postgres://wallet_relay:${WALLET_RELAY_PASSWORD}@postgres:5432/wallet?sslmode=disable
+      KAFKA_BROKERS: redpanda:9092
+    depends_on: &events
+      migrate:
+        condition: service_completed_successfully
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+
+  reports:
+    build: .
+    image: ${COMPOSE_PROJECT_NAME}-app
+    command: ["/reports"]
+    environment:
+      DATABASE_URL: postgres://wallet_reports:${WALLET_REPORTS_PASSWORD}@postgres:5432/wallet?sslmode=disable
+      KAFKA_BROKERS: redpanda:9092
+    depends_on: *events
+    restart: unless-stopped
+
   # Starts only when asked: docker compose run --rm load
   load:
     build: .
@@ -67,3 +115,4 @@ services:
 
 volumes:
   postgres-data:
+  redpanda-data:

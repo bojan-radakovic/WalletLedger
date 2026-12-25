@@ -8,27 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type Account struct {
-	ID            int64
-	OwnerType     string
-	OwnerID       string
-	Currency      string
-	Balance       int64
-	AllowNegative bool
-	Version       int64
-	CreatedAt     pgtype.Timestamptz
-}
-
-type Bet struct {
-	ExternalRef string
-	AccountID   int64
-	RoundID     string
-	Amount      int64
-	Currency    string
-	Status      string
-	CreatedAt   pgtype.Timestamptz
-}
-
 type Entry struct {
 	ID            int64
 	TransactionID int64
@@ -36,15 +15,6 @@ type Entry struct {
 	Amount        int64
 	Currency      string
 	CreatedAt     pgtype.Timestamptz
-}
-
-type Request struct {
-	IdempotencyKey string
-	Operation      string
-	RequestHash    []byte
-	TransactionID  *int64
-	BalanceAfter   *int64
-	CreatedAt      pgtype.Timestamptz
 }
 
 type Transaction struct {

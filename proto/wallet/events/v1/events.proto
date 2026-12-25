@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package wallet.events.v1;
+
+import "google/protobuf/timestamp.proto";
+import "wallet/v1/wallet.proto";
+
+option go_package = "github.com/bojan-radakovic/WalletLedger/gen/wallet/events/v1;eventsv1";
+
+// Says that money of a player has moved. Sent as JSON to the topic wallet.transactions, with the
+// account as the key, so the events of one account stay in order.
+//
+// The same event can arrive more than once. The transaction id tells whether it is a new one.
+message TransactionCommitted {
+  int64 transaction_id = 1;
+  wallet.v1.TransactionType type = 2;
+  int64 account_id = 3;
+  // In minor units. Negative when the money leaves the player.
+  int64 amount = 4;
+  string currency = 5;
+  // The provider's id of the bet. Only for bets and rollbacks.
+  string external_ref = 6;
+  // Only for bets, wins and rollbacks.
+  string round_id = 7;
+  google.protobuf.Timestamp create_time = 8;
+}

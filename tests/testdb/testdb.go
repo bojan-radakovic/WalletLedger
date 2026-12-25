@@ -17,9 +17,11 @@ import (
 
 // DB is a migrated database in a container of its own.
 type DB struct {
-	App   *pgxpool.Pool // connected as wallet_app, like the service
-	Owner *pgxpool.Pool // connected as wallet_owner, to change what the service cannot
-	Close func()
+	App     *pgxpool.Pool // connected as wallet_app, like walletd
+	Relay   *pgxpool.Pool // connected as wallet_relay
+	Reports *pgxpool.Pool // connected as wallet_reports
+	Owner   *pgxpool.Pool // connected as wallet_owner, to change what the services cannot
+	Close   func()
 }
 
 // Start returns a database with this many connections for the application. The default size of a
@@ -31,17 +33,18 @@ func Start(ctx context.Context, connections int) (db DB, err error) {
 	container, err := postgres.Run(ctx, "postgres:19",
 		postgres.WithInitScripts(initScript),
 		testcontainers.WithEnv(map[string]string{
-			"WALLET_OWNER_PASSWORD": "owner",
-			"WALLET_APP_PASSWORD":   "app",
+			"WALLET_OWNER_PASSWORD":   "owner",
+			"WALLET_APP_PASSWORD":     "app",
+			"WALLET_RELAY_PASSWORD":   "relay",
+			"WALLET_REPORTS_PASSWORD": "reports",
 		}),
 		postgres.BasicWaitStrategies(),
 	)
 	db.Close = func() {
-		if db.App != nil {
-			db.App.Close()
-		}
-		if db.Owner != nil {
-			db.Owner.Close()
+		for _, pool := range []*pgxpool.Pool{db.App, db.Relay, db.Reports, db.Owner} {
+			if pool != nil {
+				pool.Close()
+			}
 		}
 		if err := testcontainers.TerminateContainer(container); err != nil {
 			log.Print(err)
@@ -77,6 +80,12 @@ func Start(ctx context.Context, connections int) (db DB, err error) {
 	}
 
 	if db.App, err = pgxpool.New(ctx, fmt.Sprintf("%s&pool_max_conns=%d", url("wallet_app", "app"), connections)); err != nil {
+		return db, err
+	}
+	if db.Relay, err = pgxpool.New(ctx, url("wallet_relay", "relay")); err != nil {
+		return db, err
+	}
+	if db.Reports, err = pgxpool.New(ctx, url("wallet_reports", "reports")); err != nil {
 		return db, err
 	}
 	db.Owner, err = pgxpool.New(ctx, url("wallet_owner", "owner"))

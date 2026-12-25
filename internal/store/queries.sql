@@ -57,6 +57,10 @@ INSERT INTO transactions (type, external_ref, round_id)
 VALUES ($1, $2, $3)
 RETURNING id;
 
+-- name: InsertOutbox :exec
+INSERT INTO outbox (transaction_id)
+VALUES ($1);
+
 -- name: InsertEntry :exec
 INSERT INTO entries (transaction_id, account_id, amount, currency)
 VALUES ($1, $2, $3, $4);

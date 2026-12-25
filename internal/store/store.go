@@ -132,7 +132,7 @@ func apply(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Result,
 	return moveMoney(ctx, q, r)
 }
 
-// moveMoney writes the transaction with its entries and updates both balances.
+// moveMoney writes the transaction with its entries and its event, and updates both balances.
 func moveMoney(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Result, error) {
 	posting, err := r.Posting()
 	if err != nil {
@@ -166,6 +166,11 @@ func moveMoney(ctx context.Context, q *db.Queries, r ledger.Request) (ledger.Res
 		if err := q.InsertEntry(ctx, entry); err != nil {
 			return ledger.Result{}, fmt.Errorf("insert entry: %w", err)
 		}
+	}
+
+	// In the same database transaction as the money, so no event can be lost or made up.
+	if err := q.InsertOutbox(ctx, transactionID); err != nil {
+		return ledger.Result{}, fmt.Errorf("insert outbox: %w", err)
 	}
 
 	err = q.AddToSystemAccount(ctx, db.AddToSystemAccountParams{ID: counterpartyID, Amount: posting.Counter})

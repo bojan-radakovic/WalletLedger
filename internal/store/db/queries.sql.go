@@ -258,6 +258,16 @@ func (q *Queries) InsertEntry(ctx context.Context, arg InsertEntryParams) error 
 	return err
 }
 
+const insertOutbox = `-- name: InsertOutbox :exec
+INSERT INTO outbox (transaction_id)
+VALUES ($1)
+`
+
+func (q *Queries) InsertOutbox(ctx context.Context, transactionID int64) error {
+	_, err := q.db.Exec(ctx, insertOutbox, transactionID)
+	return err
+}
+
 const insertPlayerAccount = `-- name: InsertPlayerAccount :exec
 INSERT INTO accounts (owner_type, owner_id, currency)
 VALUES ('player', $1, $2)
