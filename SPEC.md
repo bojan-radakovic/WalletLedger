@@ -22,7 +22,7 @@ readable, and ask before adding any dependency not listed here.
   committed
 - `testcontainers-go` for integration tests; every test run uses `-race`
 - Docker Compose for local runs, GitHub Actions for CI
-- Optional phase only: Redpanda (Kafka API) with `franz-go`
+- Redpanda (Kafka API) with `franz-go` for the events
 
 ## Solution layout
 
@@ -32,23 +32,31 @@ cmd/
   migrate/          applies the migrations as the owner of the database
   reconcile/        command that checks every balance against the entries
   load/             plays many players against walletd and checks every answer
+  relay/            publishes the events of the outbox to Redpanda
+  reports/          adds up the events per day, currency and type
 internal/
   ledger/           domain: money, accounts, transactions, posting rules
   store/            sqlc queries, transactions, locking
   api/              gRPC handlers, error mapping and the server
   reconcile/        the checks of cmd/reconcile
+  events/           the topic, and events to JSON and back
+  relay/            reads the outbox, publishes, deletes
+  reports/          counts every event once
 gen/                Go code generated from proto/
 proto/wallet/v1/    wallet.proto
+proto/wallet/events/v1/  events.proto
 migrations/         SQL files, embedded into cmd/migrate and the tests
 tests/
   integration/      testcontainers-go tests against real PostgreSQL
   load/             concurrency and randomized tests, benchmark
-  testdb/           starts PostgreSQL for both
+  events/           from the wallet to the reports, with real PostgreSQL and Redpanda
+  testdb/           starts PostgreSQL for all of them
 tools/              go.mod with the pinned versions of the tools
 scripts/
   init-db.sh        creates the database roles
   demo.sh           a tour of the API against the running system
-  crash.sh          kills the database and the server under load, and checks the money
+  crash.sh          kills every part of the system under load, and checks money and events
+  reports.sql       compares the reports with the ledger
   check.sh          every check of the project, the same ones as in CI
 Dockerfile           one image with every command
 docker-compose.yml
@@ -296,15 +304,23 @@ tells Docker when the server is ready. On shutdown, running requests get 10 seco
   - what would change in production: partitioning entries by month, read replicas for history, a
     balance cache, multi-currency, and how to relieve the `house` row.
 
-### Phase 5 — optional: events through a transactional outbox (~2 h)
+### Phase 5 — events through a transactional outbox
 
-Decided after phase 4.
-
-- `outbox` table written in the same database transaction as the entries.
-- A relay publishes `TransactionCommitted` events to Redpanda with at-least-once delivery.
-- A small consumer stores processed event ids, so a redelivered event is handled once.
-- Accept: killing the relay mid-run and starting it again loses no events and the
-  consumer counts each transaction exactly once.
+- `outbox` has one row per transaction, written in the same database transaction as the entries. The
+  migration adds rows for older transactions too.
+- `TransactionCommitted` is defined in `events.proto` and sent as JSON to `wallet.transactions` (6
+  partitions). The key is the account, so the events of one player stay in order.
+- `cmd/relay` reads up to 500 rows, publishes them, waits for all confirmations and deletes exactly
+  these rows. An advisory lock on its only database connection keeps one relay active at a time. No
+  database transaction is open while it waits for Redpanda.
+- The topic is created with `write.caching=false`, so a confirmed event is on the disk.
+- `cmd/reports` stores the ids of the events and the totals in one database transaction, and commits
+  its position in the topic afterwards. An event that it cannot read stops it.
+- `wallet_relay` can read transactions and delete from the outbox. `wallet_reports` can only use the
+  schema `reports`.
+- Accept: no event is lost and each is counted once when the relay dies after publishing, when an
+  event is delivered again, when a lower id is committed later, when the reports cannot store, and
+  when every part is killed under load. The wallet works while Redpanda is down.
 
 ## Out of scope
 

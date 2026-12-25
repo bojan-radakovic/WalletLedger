@@ -52,7 +52,7 @@ func BenchmarkBet(b *testing.B) {
 // house row slow down everything that reads it, until PostgreSQL cleans up.
 func startFresh(b *testing.B) {
 	b.Helper()
-	if _, err := db.Owner.Exec(b.Context(), `VACUUM ANALYZE accounts, bets, requests, transactions, entries`); err != nil {
+	if _, err := db.Owner.Exec(b.Context(), `VACUUM ANALYZE accounts, bets, requests, transactions, entries, outbox`); err != nil {
 		b.Fatal(err)
 	}
 	db.App.Reset() // new connections, with new query plans
